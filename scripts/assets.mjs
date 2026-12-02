@@ -36,6 +36,20 @@ async function request(url) {
 
 const api = async (path) => (await request(`https://api.github.com/${path}`)).json();
 
+const RELEASES_PER_PAGE = 100;
+const MAX_RELEASE_PAGES = 10;
+
+/** Release tags of `repo`, newest first, read page by page until `tag` shows up. */
+async function releaseTagsUntil(repo, tag) {
+  const tags = [];
+  for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
+    const releases = await api(`repos/${repo}/releases?per_page=${RELEASES_PER_PAGE}&page=${page}`);
+    tags.push(...releases.map((item) => item.tag_name));
+    if (tags.includes(tag) || releases.length < RELEASES_PER_PAGE) break;
+  }
+  return tags;
+}
+
 async function countContributors(repo) {
   const response = await request(`https://api.github.com/repos/${repo}/contributors?per_page=1&anon=1`);
   const last = response.headers.get("link")?.match(/[?&]page=(\d+)>; rel="last"/);
@@ -43,10 +57,10 @@ async function countContributors(repo) {
 }
 
 async function collect() {
-  const [upstream, upstreamReleases, contributors, upstreamRegistry, effectsRegistry, effectsDirs, shaders, release] =
+  const [upstream, tags, contributors, upstreamRegistry, effectsRegistry, effectsDirs, shaders, release] =
     await Promise.all([
       api(`repos/${UPSTREAM}`),
-      api(`repos/${UPSTREAM}/releases?per_page=100`),
+      releaseTagsUntil(UPSTREAM, `v${app.engine}`),
       countContributors(UPSTREAM),
       (await request(`https://raw.githubusercontent.com/${UPSTREAM}/main/registry/registry.json`)).json(),
       (await request(`https://raw.githubusercontent.com/${SELF}/main/${EFFECTS_DIR}/registry.json`)).json(),
@@ -55,7 +69,6 @@ async function collect() {
       api(`repos/${SELF}/releases/latest`),
     ]);
 
-  const tags = upstreamReleases.map((item) => item.tag_name);
   const behind = tags.indexOf(`v${app.engine}`);
   if (behind < 0) throw new Error(`v${app.engine} is not among ${UPSTREAM}'s last ${tags.length} releases`);
   if (!release.assets.some((asset) => asset.name === app.asset)) {
